@@ -38,7 +38,7 @@ void runWorkload(Options& op, WriteOptions& write_op, ReadOptions& read_op) {
     DB* db;
 
     op.create_if_missing = true;
-    op.write_buffer_size = 2 * 1024 * 1024;
+    op.write_buffer_size = 8 * 1024 * 1024;
 
     {
         op.memtable_factory = std::shared_ptr<VectorRepFactory>(new VectorRepFactory);
@@ -85,14 +85,6 @@ void runWorkload(Options& op, WriteOptions& write_op, ReadOptions& read_op) {
     Iterator* it = db->NewIterator(read_op); // for range reads
     uint64_t counter = 0; // for progress bar
 
-    // define latency measurement variables
-    unsigned long long insert_time = 0;
-    uint64_t insert_count = 0;
-    unsigned long long point_query_time = 0;
-    uint64_t point_query_count = 0;
-    unsigned long long range_query_time = 0;
-    uint64_t range_query_count = 0;
-
     while (std::getline(workload_file,line)) {
         char instruction;
         std::istringstream iss(line);
@@ -101,69 +93,45 @@ void runWorkload(Options& op, WriteOptions& write_op, ReadOptions& read_op) {
 
         switch (instruction)
         {
-        case 'I': { // insert // add {} to allow variable decaration
+        case 'I': // insert
             if (!(iss >> key >> value)) { 
                 std::cerr << "Invalid insert format: " << line << std::endl;
                 continue;
             }
-            // Record start time for latency measurement
-            auto start_i = std::chrono::high_resolution_clock::now();
             // Put key-value
             s = db->Put(write_op, key, value);
-            // Record end time for latency measurement
-            auto end_i = std::chrono::high_resolution_clock::now();
             if (!s.ok()) std::cerr << s.ToString() << std::endl;
             assert(s.ok());
-            // Calculate latency
-            auto duration_i = std::chrono::duration_cast<std::chrono::microseconds>(end_i - start_i);
-            insert_time += duration_i.count();
-            insert_count++;
             counter++;
             break;
-        }
-        case 'Q': { // probe: point query // add {} to allow variable decaration
+
+        case 'Q': // probe: point query
             if (!(iss >> key)) { 
                 std::cerr << "Invalid query format: " << line << std::endl;
                 continue;
             }
-            // Record start time for latency measurement
-            auto start_pq = std::chrono::high_resolution_clock::now();
             s = db->Get(read_op, key, &value); 
-            // Record end time for latency measurement
-            auto end_pq = std::chrono::high_resolution_clock::now();
-            // Calculate latency
-            auto duration_pq = std::chrono::duration_cast<std::chrono::microseconds>(end_pq - start_pq);
-            point_query_time += duration_pq.count();
-            point_query_count++;
             counter++;
             break;
-        }
-        case 'S': { // scan: range query // add {} to allow variable decaration
+
+        case 'S': // scan: range query
             if (!(iss >> start_key >> end_key)) {
                 std::cerr << "Invalid scan format: " << line << std::endl;
                 continue;
             }
             it->Refresh();
             assert(it->status().ok());
-            // Record start time for latency measurement
-            auto start_rq = std::chrono::high_resolution_clock::now();
             for (it->Seek(start_key); it->Valid(); it->Next()) { 
                 if (it->key().ToString() == end_key) {
                     break;
                 }
             }
-            // Record end time for latency measurement
-            auto end_rq = std::chrono::high_resolution_clock::now();
             if (!it->status().ok()) {
                 std::cerr << it->status().ToString() << std::endl;
             }
-            // Calculate latency
-            auto duration_rq = std::chrono::duration_cast<std::chrono::microseconds>(end_rq - start_rq);
-            range_query_time += duration_rq.count();
-            range_query_count++;
             counter++;
             break;
-        }
+
         default:
             std::cerr << "ERROR: Case match NOT found !!" << std::endl;
             break;
@@ -181,19 +149,6 @@ void runWorkload(Options& op, WriteOptions& write_op, ReadOptions& read_op) {
     if (!s.ok()) std::cerr << s.ToString() << std::endl;
     assert(s.ok());
     delete db;
-
-    // Output latency results
-    auto avg_insert_latency = insert_count > 0 ? static_cast<double>(insert_time) / insert_count : 0;
-    auto avg_point_query_latency = point_query_count > 0 ? static_cast<double>(point_query_time) / point_query_count : 0;
-    auto avg_range_query_latency = range_query_count > 0 ? static_cast<double>(range_query_time) / range_query_count : 0;
-    auto total_time = insert_time + point_query_time + range_query_time;
-    auto total_count = insert_count + point_query_count + range_query_count;
-    auto avg_total_latency = total_count > 0 ? static_cast<double>(total_time) / total_count : 0;
-    std::cout << "\n----------------------Latency Results (microseconds)-----------------------" << std::endl;
-    std::cout << "Average Insert Latency: " << avg_insert_latency << " microseconds" << std::endl;
-    std::cout << "Average Point Query Latency: " << avg_point_query_latency << " microseconds" << std::endl;
-    std::cout << "Average Range Query Latency: " << avg_range_query_latency << " microseconds" << std::endl;
-    std::cout << "Total Average Latency: " << avg_total_latency << " microseconds" << std::endl;
 
     std::cout << "\n----------------------Closing DB-----------------------" << std::endl;
 
